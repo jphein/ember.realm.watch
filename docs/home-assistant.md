@@ -1004,7 +1004,7 @@ complete list — `ember-toolkit.py` refuses to submit one missing
 | `check_print` | template | `sensor.ember_print_job` | state, file, percent, time left |
 | `realm_status` | template | `binary_sensor.infra_*` | "is X up"; names what it doesn't watch |
 | `whos_home` | template | `person.*` | one person is tracked; see [§9.6](#96-what-the-instruments-lie-about) |
-| `weather_now` | script | `weather.forecast_home_2` + `weather.get_forecasts` | now, today's high/low/rain |
+| `weather_now` | script | `weather.forecast_home` + `weather.get_forecasts` | now, today's high/low/rain |
 | `palace_recall` | script | `rest_command.palace_search` | MemPalace; takes an optional `wing` |
 | `look_at_camera` | script | `rest_command.spyglass_cams` | posts a snapshot, reports frame age |
 | `realm_query` | rest | realmwatch `:80` on `katana.lan` | the realm's lore and game layer: overview, power, events, quests, personas |
@@ -1168,7 +1168,7 @@ Consequences, all baked into the tools:
   `binary_sensor.infra_*` connectivity sensors — real ICMP probes HA already runs —
   and reports an unwatched host **as unwatched**. Only 8 hosts are watched, and
   `serialhub` is not one of them; the tool says so rather than guessing.
-- **`weather_now` pins `weather.forecast_home_2`** (met.no), not `weather.home`.
+- **`weather_now` pins `weather.forecast_home`** (met.no), not `weather.home`.
   Its forecast comes from the `weather.get_forecasts` *service*, because modern HA
   weather entities no longer carry a `forecast` attribute and reading one returns
   nothing rather than failing loudly.
