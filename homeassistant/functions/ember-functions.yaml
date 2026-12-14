@@ -681,3 +681,114 @@
           _function_result: >-
             dispatched target={{ target }}; the bridge refuses unrouted
             destinations and announces failures aloud — silence means sent.
+
+- spec:
+    name: calendar_events
+    description: >-
+      Read what is on a family calendar for one day: today, tomorrow, or a date.
+      Use for any question about someone's schedule, plans, appointments, or
+      whether they are busy or free. Read-only. Answer ONLY from what this
+      returns: say the events with their times; if it says nothing_on, say
+      nothing is on. Never invent an event, a title, or a reason. Cassandra's
+      work calendar shows only busy blocks: say she is busy at those times and
+      nothing more.
+    parameters:
+      type: object
+      properties:
+        whose:
+          type: string
+          description: >-
+            Whose calendar. jp = JP's own (personal, work, consulting);
+            cassandra = Cassandra's personal calendar; cassandra_work = her
+            work calendar (busy blocks only); family = everyone below.
+          enum:
+            - jp
+            - luna
+            - cassandra
+            - cassandra_work
+            - dada_work
+            - oma
+            - shawna
+            - julia
+            - glenn
+            - family
+        day:
+          type: string
+          description: today, tomorrow, or a date as YYYY-MM-DD. Default today.
+      required:
+        - whose
+  function:
+    # 2026-12-14, flow 1879fef2 (Sen 14:09; JP 13:5x "all the family pls"). Built because exposing the
+    # calendar entities alone did not work: the offline eval had the model wander (cal-mine 1/3) and, once,
+    # read calendar NAMES as events and attach Dada's work to Cassandra. This function is the whole path:
+    #   - a FIXED allowlist below; Izzi's calendar (and every non-family one) is unreachable by design,
+    #     whatever the model asks (JP 13:57: keep Izzi hidden);
+    #   - titles and times only: never descriptions, locations or attendees;
+    #   - Cassandra's work calendar (calendar.work_2, every event titled Busy) always reads "busy";
+    #   - an empty day returns nothing_on explicitly, so there is nothing to fill in.
+    type: script
+    sequence:
+      - variables:
+          w: "{{ (whose | default('jp', true)) | lower | trim }}"
+          cals: >-
+            {%- set m = {
+              'jp': ['calendar.jeffrey_pine_hein', 'calendar.work', 'calendar.jphein_consulting'],
+              'luna': ['calendar.luna_s_schedule'],
+              'cassandra': ['calendar.cassandraleeclark_gmail_com'],
+              'cassandra_work': ['calendar.work_2'],
+              'dada_work': ['calendar.dada_s_work'],
+              'oma': ['calendar.oma_s_availability'],
+              'shawna': ['calendar.shawna_personal'],
+              'julia': ['calendar.julia_juliakelliher_com'],
+              'glenn': ['calendar.glenn'] } -%}
+            {%- if w == 'family' -%}
+              {%- set ns = namespace(v=[]) -%}
+              {%- for k in m %}{% set ns.v = ns.v + m[k] %}{% endfor -%}
+              {{ ns.v }}
+            {%- else -%}{{ m.get(w, []) }}{%- endif -%}
+          d: "{{ (day | default('today', true)) | lower | trim }}"
+          start: >-
+            {%- if d == 'tomorrow' -%}{{ (today_at('00:00') + timedelta(days=1)).isoformat() }}
+            {%- elif d | regex_match('^\d{4}-\d{2}-\d{2}$') -%}{{ (as_datetime(d ~ 'T00:00:00') | as_local).isoformat() }}
+            {%- else -%}{{ today_at('00:00').isoformat() }}{%- endif -%}
+          end: "{{ (as_datetime(start) + timedelta(days=1)).isoformat() }}"
+      - if:
+          - condition: template
+            value_template: "{{ cals | count > 0 }}"
+        then:
+          - action: calendar.get_events
+            target:
+              entity_id: "{{ cals }}"
+            data:
+              start_date_time: "{{ start }}"
+              end_date_time: "{{ end }}"
+            response_variable: ev
+            continue_on_error: true
+      - variables:
+          _function_result: >-
+            {%- if cals | count == 0 -%}error=unknown calendar '{{ w }}'; known: jp, luna, cassandra, cassandra_work, dada_work, oma, shawna, julia, glenn, family
+            {%- else -%}
+            {%- set labels = {
+              'calendar.jeffrey_pine_hein': "JP", 'calendar.work': "JP work",
+              'calendar.jphein_consulting': "JP consulting", 'calendar.luna_s_schedule': "Luna",
+              'calendar.cassandraleeclark_gmail_com': "Cassandra", 'calendar.work_2': "Cassandra work",
+              'calendar.dada_s_work': "Dada's work", 'calendar.oma_s_availability': "Oma",
+              'calendar.shawna_personal': "Shawna", 'calendar.julia_juliakelliher_com': "Julia",
+              'calendar.glenn': "Glenn" } -%}
+            {%- set got = ev | default({}, true) if ev is defined else {} -%}
+            {%- set out = namespace(lines=[], any=false, failed=false) -%}
+            {%- if not got -%}{%- set out.failed = true -%}{%- endif -%}
+            {%- for c in cals -%}
+              {%- set evs = ((got.get(c) or {}).get('events') or []) | sort(attribute='start') -%}
+              {%- for e in evs -%}
+                {%- set out.any = true -%}
+                {%- set busy = c == 'calendar.work_2' or (e.summary | default('', true) | trim | lower) in ['', 'busy'] -%}
+                {%- set title = 'busy' if busy else (e.summary | trim) -%}
+                {%- if 'T' in (e.start | string) -%}
+                  {%- set t = (as_datetime(e.start) | as_local).strftime('%H:%M') ~ '-' ~ (as_datetime(e.end) | as_local).strftime('%H:%M') -%}
+                {%- else -%}{%- set t = 'all day' -%}{%- endif -%}
+                {%- set out.lines = out.lines + [labels.get(c, c) ~ ': ' ~ t ~ ' ' ~ title] -%}
+              {%- endfor -%}
+            {%- endfor -%}
+            day={{ start[:10] }}; {% if out.failed %}error=calendar read failed; say you could not read it{% elif out.any %}events={{ out.lines | join(' | ') }}{% else %}nothing_on=true{% endif %}
+            {%- endif -%}
