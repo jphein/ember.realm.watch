@@ -86,7 +86,7 @@ class Days(unittest.TestCase):
         for bad in ("2026-02-30", "next week", "2026-13-01"):
             ctx, out = render("jp", bad)
             self.assertEqual(ctx["day_str"], "invalid")
-            self.assertTrue(out.startswith("error=not a valid day"), out)
+            self.assertEqual(out, f"error=not a valid day '{bad}'; use today, tomorrow or YYYY-MM-DD")
 
 
 class Allowlist(unittest.TestCase):
@@ -98,7 +98,8 @@ class Allowlist(unittest.TestCase):
         for w in ("izzi", "calendar.izzi_izzitooinsky_com", "jp']+['calendar.izzi_izzitooinsky_com", "holidays"):
             ctx, out = render(w)
             self.assertEqual(ctx["cals"], [], w)
-            self.assertTrue(out.startswith("error=unknown calendar"), out)
+            self.assertEqual(out, f"error=unknown calendar '{w}'; known: jp, luna, cassandra, cassandra_work, "
+                                  "dada_work, oma, shawna, julia, glenn, family")
 
     def test_no_izzi_or_non_family_anywhere(self):
         text = yaml.safe_dump(FN).lower()
@@ -121,8 +122,17 @@ class Results(unittest.TestCase):
         self.assertEqual(out, "day=2026-12-14; error=could not read: JP work, JP consulting")
         _, out = render("jp")                                  # ev undefined: the service call failed
         self.assertEqual(out, "day=2026-12-14; error=could not read: JP, JP work, JP consulting")
-        _, out = render("glenn", ev={"calendar.glenn": {"events": "oops"}})
-        self.assertEqual(out, "day=2026-12-14; error=could not read: Glenn")
+        for bad in ({"events": "oops"}, {"events": {}}, {"events": {"a": 1}}, {"events": None}, {}, "x", None):
+            _, out = render("glenn", ev={"calendar.glenn": bad})
+            self.assertEqual(out, "day=2026-12-14; error=could not read: Glenn", bad)
+
+    def test_partial_success_reports_both(self):
+        ev = {"calendar.jeffrey_pine_hein": {"events": [{"summary": "Dentist", "start": "2026-12-14T15:00:00-08:00",
+                                                         "end": "2026-12-14T16:00:00-08:00"}]},
+              "calendar.work": {"events": {}}}
+        _, out = render("jp", ev=ev)
+        self.assertEqual(out, "day=2026-12-14; error=could not read: JP work, JP consulting; "
+                              "events=JP: 15:00-16:00 Dentist")
 
     def test_merged_and_ordered_by_real_instant_all_day_first(self):
         ev = evs(jeffrey_pine_hein=[{"summary": "Dentist", "start": "2026-12-14T15:00:00-08:00",

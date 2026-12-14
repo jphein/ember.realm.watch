@@ -790,10 +790,11 @@
             {%- set out = namespace(recs=[], failed=[]) -%}
             {%- for c in cals -%}
               {%- set r = got.get(c) if got is not none else none -%}
-              {%- if r is not mapping or r.get('events') is not iterable or r.get('events') is string -%}
+              {%- set evl = r.get('events') if r is mapping else none -%}
+              {%- if evl is none or evl is mapping or evl is string or evl is not iterable -%}
                 {%- set out.failed = out.failed + [labels.get(c, c)] -%}
               {%- else -%}
-                {%- for e in r.get('events') -%}
+                {%- for e in evl -%}
                   {%- set s = e.start | default('', true) | string -%}
                   {%- set busy = c == 'calendar.work_2' or (e.summary | default('', true) | trim | lower) in ['', 'busy'] -%}
                   {%- set title = 'busy' if busy else (e.summary | trim) -%}
