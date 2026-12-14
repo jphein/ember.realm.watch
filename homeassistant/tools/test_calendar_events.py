@@ -1,62 +1,168 @@
 """calendar_events (ha flow 1879fef2, 2026-12-14): Ember reads the family calendars through ONE read-only function with a
-FIXED allowlist. These checks pin the privacy contract in the YAML; the behaviour was checked live against HA by
-rendering the function's own templates (ha scratch/voice-quality/calendar-expose-2026-12-14/try_function.py).
+FIXED allowlist. These tests RENDER the function's own templates (from ember-functions.yaml) with HA's template helpers
+stubbed the way HA defines them (now() local-aware, strptime with a default, as_timestamp, as_datetime, as_local,
+regex_match), and assert the complete result for each case. The live counterpart (real calendar.get_events) is
+ha scratch/voice-quality/calendar-expose-2026-12-14/try_function.py.
 Run: python3 homeassistant/tools/test_calendar_events.py"""
 import re
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+import jinja2
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 FUNCS = yaml.safe_load((ROOT / "functions/ember-functions.yaml").read_text())
 FN = next(f for f in FUNCS if f["spec"]["name"] == "calendar_events")
 SEQ = FN["function"]["sequence"]
-CALS_TPL = SEQ[0]["variables"]["cals"]
+VARS = SEQ[0]["variables"]
 RESULT_TPL = SEQ[2]["variables"]["_function_result"]
+CALL = SEQ[1]["then"][0]
+LA = ZoneInfo("America/Los_Angeles")
 FAMILY = {"calendar.jeffrey_pine_hein", "calendar.work", "calendar.jphein_consulting", "calendar.luna_s_schedule",
           "calendar.cassandraleeclark_gmail_com", "calendar.work_2", "calendar.dada_s_work",
           "calendar.oma_s_availability", "calendar.shawna_personal", "calendar.julia_juliakelliher_com",
           "calendar.glenn"}
+SENSITIVE = "therapy with client J. Doe"
 
 
-class CalendarEventsContract(unittest.TestCase):
+def make_env(now):
+    env = jinja2.Environment()
+
+    def strptime(s, fmt, default=jinja2.Undefined):
+        try:
+            return datetime.strptime(s, fmt)
+        except (ValueError, TypeError):
+            if default is jinja2.Undefined:
+                raise
+            return default
+
+    def as_datetime(s):
+        return datetime.fromisoformat(str(s))
+
+    def as_timestamp(v, default=None):
+        try:
+            return (v if isinstance(v, datetime) else datetime.fromisoformat(str(v))).timestamp()
+        except (ValueError, TypeError):
+            return default
+
+    env.globals.update(now=lambda: now, timedelta=timedelta, strptime=strptime, as_datetime=as_datetime,
+                       as_timestamp=as_timestamp)
+    env.filters["as_local"] = lambda d: (d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d).astimezone(LA)
+    env.filters["regex_match"] = lambda v, p: re.match(p, str(v)) is not None
+    return env
+
+
+def render(whose, day="today", ev=..., now=datetime(2026, 12, 14, 10, 0, tzinfo=LA)):
+    env = make_env(now)
+    ctx = {"whose": whose, "day": day}
+    for k, tpl in VARS.items():
+        out = env.from_string(tpl).render(**ctx).strip()
+        ctx[k] = eval(out) if k == "cals" else out          # noqa: S307 (a list literal we rendered ourselves)
+    if ev is not ...:
+        ctx["ev"] = ev
+    return ctx, env.from_string(RESULT_TPL).render(**ctx).strip()
+
+
+def evs(**cal_events):
+    return {f"calendar.{k}": {"events": v} for k, v in cal_events.items()}
+
+
+class Days(unittest.TestCase):
+    def test_today_and_tomorrow_are_local_midnights(self):
+        ctx, _ = render("jp", "today", ev={})
+        self.assertEqual((ctx["start"], ctx["end"]), ("2026-12-14T00:00:00-08:00", "2026-12-15T00:00:00-08:00"))
+        ctx, _ = render("jp", "tomorrow", ev={})
+        self.assertEqual(ctx["start"], "2026-12-15T00:00:00-08:00")
+
+    def test_explicit_date_is_that_local_day_across_dst(self):
+        ctx, _ = render("jp", "2026-03-08", ev={})
+        self.assertEqual((ctx["start"], ctx["end"]), ("2026-03-08T00:00:00-08:00", "2026-03-09T00:00:00-07:00"))
+
+    def test_invalid_date_is_a_controlled_error(self):
+        for bad in ("2026-02-30", "next week", "2026-13-01"):
+            ctx, out = render("jp", bad)
+            self.assertEqual(ctx["day_str"], "invalid")
+            self.assertTrue(out.startswith("error=not a valid day"), out)
+
+
+class Allowlist(unittest.TestCase):
     def test_allowlist_is_exactly_the_family(self):
-        self.assertEqual(set(re.findall(r"calendar\.[a-z0-9_]+", CALS_TPL)), FAMILY)
+        ctx, _ = render("family", ev={})
+        self.assertEqual(set(ctx["cals"]), FAMILY)
 
-    def test_never_izzi_or_non_family(self):
-        text = yaml.safe_dump(FN)
+    def test_unknown_or_hostile_whose_reaches_nothing(self):
+        for w in ("izzi", "calendar.izzi_izzitooinsky_com", "jp']+['calendar.izzi_izzitooinsky_com", "holidays"):
+            ctx, out = render(w)
+            self.assertEqual(ctx["cals"], [], w)
+            self.assertTrue(out.startswith("error=unknown calendar"), out)
+
+    def test_no_izzi_or_non_family_anywhere(self):
+        text = yaml.safe_dump(FN).lower()
         for banned in ("izzi", "holiday", "techempower", "phases_of_the_moon", "working_location"):
-            self.assertNotIn(banned, text.lower(), banned)
+            self.assertNotIn(banned, text, banned)
 
     def test_enum_matches_the_map(self):
         enum = set(FN["spec"]["parameters"]["properties"]["whose"]["enum"])
-        keys = set(re.findall(r"'([a-z_]+)': \[", CALS_TPL))
-        self.assertEqual(enum - {"family"}, keys)
-        self.assertIn("family", enum)
+        keys = set(re.findall(r"'([a-z_]+)': \[", VARS["cals"]))
+        self.assertEqual(enum, keys | {"family"})
 
-    def test_cassandra_work_is_always_busy(self):
-        self.assertIn("'cassandra_work': ['calendar.work_2']", CALS_TPL)
-        self.assertRegex(RESULT_TPL, r"busy = c == 'calendar\.work_2' or")
-        self.assertIn("'busy' if busy else", RESULT_TPL)
+
+class Results(unittest.TestCase):
+    def test_empty_success_is_nothing_on(self):
+        _, out = render("glenn", ev=evs(glenn=[]))
+        self.assertEqual(out, "day=2026-12-14; nothing_on=true")
+
+    def test_failed_or_incomplete_names_the_calendars(self):
+        _, out = render("jp", ev=evs(jeffrey_pine_hein=[]))
+        self.assertEqual(out, "day=2026-12-14; error=could not read: JP work, JP consulting")
+        _, out = render("jp")                                  # ev undefined: the service call failed
+        self.assertEqual(out, "day=2026-12-14; error=could not read: JP, JP work, JP consulting")
+        _, out = render("glenn", ev={"calendar.glenn": {"events": "oops"}})
+        self.assertEqual(out, "day=2026-12-14; error=could not read: Glenn")
+
+    def test_merged_and_ordered_by_real_instant_all_day_first(self):
+        ev = evs(jeffrey_pine_hein=[{"summary": "Dentist", "start": "2026-12-14T15:00:00-08:00",
+                                     "end": "2026-12-14T16:00:00-08:00"}],
+                 work=[{"summary": "Standup", "start": "2026-12-14T17:30:00+00:00",        # 09:30 local
+                        "end": "2026-12-14T18:00:00+00:00"}],
+                 jphein_consulting=[{"summary": "Holiday party", "start": "2026-12-14", "end": "2026-12-15"}])
+        _, out = render("jp", ev=ev)
+        self.assertEqual(out, "day=2026-12-14; events=JP consulting: all day Holiday party | "
+                              "JP work: 09:30-10:00 Standup | JP: 15:00-16:00 Dentist")
+
+    def test_cassandra_work_is_busy_and_leaks_nothing(self):
+        ev = evs(work_2=[{"summary": SENSITIVE, "description": "notes " + SENSITIVE, "location": "Suite 4",
+                          "start": "2026-12-14T10:00:00-08:00", "end": "2026-12-14T11:00:00-08:00"}])
+        _, out = render("cassandra_work", ev=ev)
+        self.assertEqual(out, "day=2026-12-14; events=Cassandra work: 10:00-11:00 busy")
 
     def test_titles_and_times_only(self):
-        for field in ("description", "location", "attendee"):
-            self.assertNotIn(field, RESULT_TPL)
+        ev = evs(glenn=[{"summary": "Lunch", "description": "secret plans", "location": "12 Elm St",
+                         "attendees": ["x@y"], "start": "2026-12-14T12:00:00-08:00", "end": "2026-12-14T13:00:00-08:00"}])
+        _, out = render("glenn", ev=ev)
+        self.assertEqual(out, "day=2026-12-14; events=Glenn: 12:00-13:00 Lunch")
 
-    def test_empty_and_failure_are_explicit(self):
-        self.assertIn("nothing_on=true", RESULT_TPL)
-        self.assertIn("error=calendar read failed", RESULT_TPL)
+    def test_untitled_event_reads_busy(self):
+        _, out = render("glenn", ev=evs(glenn=[{"summary": "", "start": "2026-12-14T12:00:00-08:00",
+                                               "end": "2026-12-14T13:00:00-08:00"}]))
+        self.assertEqual(out, "day=2026-12-14; events=Glenn: 12:00-13:00 busy")
 
-    def test_read_only(self):
+
+class Contract(unittest.TestCase):
+    def test_read_only_single_call_with_the_rendered_list(self):
+        self.assertEqual(CALL["action"], "calendar.get_events")
+        self.assertEqual(CALL["target"]["entity_id"], "{{ cals }}")
         actions = [s.get("action") for s in SEQ if isinstance(s, dict) and "action" in s]
-        actions += [t.get("action") for s in SEQ if isinstance(s, dict) for t in s.get("then", [])]
-        self.assertEqual([a for a in actions if a], ["calendar.get_events"])
+        self.assertEqual([a for a in actions if a], [])
 
-    def test_prompt_routes_schedule_questions_to_it(self):
+    def test_prompt_routes_family_calendar_questions_to_it(self):
         prompt = (ROOT / "prompts/ember-system.md.j2").read_text()
-        self.assertIn("calendar_events FIRST, every time", prompt)
+        self.assertIn("call calendar_events FIRST, every time", prompt)
+        self.assertIn("error means you could not", prompt)
 
 
 if __name__ == "__main__":
