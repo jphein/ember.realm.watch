@@ -681,3 +681,164 @@
           _function_result: >-
             dispatched target={{ target }}; the bridge refuses unrouted
             destinations and announces failures aloud — silence means sent.
+
+- spec:
+    name: calendar_events
+    description: >-
+      Read what is on a family calendar (JP, Luna, Cassandra, Dada, Oma, Shawna, Julia, Glenn) for one
+      day: today, tomorrow, or a date. You have NO other source for anyone's schedule: for any question
+      about someone's schedule, plans, appointments, or whether they are busy or free, call this before
+      answering, and never state a time or an event this did not return. Read-only. Answer ONLY from what
+      this returns: say the events with their times; if it says nothing_on, say nothing is on. Never
+      invent an event, a title, or a reason. Cassandra's work calendar shows only busy blocks: say she is
+      busy at those times and nothing more.
+    parameters:
+      type: object
+      properties:
+        whose:
+          type: string
+          description: >-
+            Whose calendar. jp = JP's own (personal, work, consulting);
+            cassandra = Cassandra's personal calendar; cassandra_work = her
+            work calendar (busy blocks only); family = everyone below.
+          enum:
+            - jp
+            - luna
+            - cassandra
+            - cassandra_work
+            - dada_work
+            - oma
+            - shawna
+            - julia
+            - glenn
+            - family
+        day:
+          type: string
+          description: today, tomorrow, or a date as YYYY-MM-DD. Default today.
+      required:
+        - whose
+  function:
+    # 2026-12-14, ha flow 1879fef2 (Sen 14:09; JP 13:5x "all the family pls"). Exposing the calendar entities
+    # alone failed the offline eval (the model wandered, and once read calendar NAMES as events and put Dada's
+    # work on Cassandra). This function is the whole path:
+    #   - a FIXED allowlist; Izzi's calendar and every non-family one are unreachable THROUGH THIS FUNCTION (JP 13:57:
+    #     keep Izzi hidden). Agent-wide privacy also needs the calendar entities to stay unexposed (they are);
+    #   - titles and times only: never descriptions, locations or attendees. A title is DATA written by whoever made
+    #     the event (an outside invite included): control characters, | = ; and quotes are stripped, it is capped at
+    #     60 characters and quoted, so it cannot forge a field or a line (xreview r1 on #129). That narrows prompt
+    #     injection; it does not end it, which is why the offline eval has an injection row;
+    #   - a malformed event (not a mapping, a bad start or end) is reported as could-not-read, never guessed;
+    #   - Cassandra's work calendar (calendar.work_2, every event titled Busy) always reads "busy";
+    #   - an empty day says nothing_on; any calendar that did not answer is named in error= (never silently empty);
+    #   - the day is built as LOCAL midnight from HA's own zone (strptime(...).replace(tzinfo=now().tzinfo)), so
+    #     an explicit date is that local day, DST included; an invalid date is a controlled error;
+    #   - events from all requested calendars are merged and sorted by their real start instant; an all-day
+    #     event sorts at the start of its day.
+    # The entities stay unexposed to Assist (so the MCP server does not see them): deliberate, revisit at the MCP
+    # pilot (Sen 14:13). Tests: homeassistant/tools/test_calendar_events.py renders these templates.
+    type: script
+    sequence:
+      - variables:
+          w: "{{ (whose | default('jp', true)) | lower | trim }}"
+          cals: >-
+            {%- set m = {
+              'jp': ['calendar.jeffrey_pine_hein', 'calendar.work', 'calendar.jphein_consulting'],
+              'luna': ['calendar.luna_s_schedule'],
+              'cassandra': ['calendar.cassandraleeclark_gmail_com'],
+              'cassandra_work': ['calendar.work_2'],
+              'dada_work': ['calendar.dada_s_work'],
+              'oma': ['calendar.oma_s_availability'],
+              'shawna': ['calendar.shawna_personal'],
+              'julia': ['calendar.julia_juliakelliher_com'],
+              'glenn': ['calendar.glenn'] } -%}
+            {%- if w == 'family' -%}
+              {%- set ns = namespace(v=[]) -%}
+              {%- for k in m %}{% set ns.v = ns.v + m[k] %}{% endfor -%}
+              {{ ns.v }}
+            {%- else -%}{{ m.get(w, []) }}{%- endif -%}
+          d: "{{ (day | default('today', true)) | lower | trim }}"
+          day_str: >-
+            {%- if d in ['', 'today'] -%}{{ now().strftime('%Y-%m-%d') }}
+            {%- elif d == 'tomorrow' -%}{{ (now() + timedelta(days=1)).strftime('%Y-%m-%d') }}
+            {%- elif d | regex_match('^20\d{2}-\d{2}-\d{2}$') and strptime(d, '%Y-%m-%d', none) is not none -%}{{ d }}
+            {%- else -%}invalid{%- endif -%}
+          start: >-
+            {%- if day_str != 'invalid' -%}{{ strptime(day_str, '%Y-%m-%d').replace(tzinfo=now().tzinfo).isoformat() }}{%- endif -%}
+          end: >-
+            {%- if day_str != 'invalid' -%}{{ (strptime(day_str, '%Y-%m-%d') + timedelta(days=1)).replace(tzinfo=now().tzinfo).isoformat() }}{%- endif -%}
+      - if:
+          - condition: template
+            value_template: "{{ cals | count > 0 and day_str != 'invalid' }}"
+        then:
+          - action: calendar.get_events
+            target:
+              entity_id: "{{ cals }}"
+            data:
+              start_date_time: "{{ start }}"
+              end_date_time: "{{ end }}"
+            response_variable: ev
+            continue_on_error: true
+      - variables:
+          _function_result: >-
+            {%- if cals | count == 0 -%}error=unknown calendar '{{ w }}'; known: jp, luna, cassandra, cassandra_work, dada_work, oma, shawna, julia, glenn, family
+            {%- elif day_str == 'invalid' -%}error=not a valid day; use today, tomorrow or YYYY-MM-DD (2000-2099)
+            {%- else -%}
+            {%- set labels = {
+              'calendar.jeffrey_pine_hein': "JP", 'calendar.work': "JP work",
+              'calendar.jphein_consulting': "JP consulting", 'calendar.luna_s_schedule': "Luna",
+              'calendar.cassandraleeclark_gmail_com': "Cassandra", 'calendar.work_2': "Cassandra work",
+              'calendar.dada_s_work': "Dada's work", 'calendar.oma_s_availability': "Oma",
+              'calendar.shawna_personal': "Shawna", 'calendar.julia_juliakelliher_com': "Julia",
+              'calendar.glenn': "Glenn" } -%}
+            {%- set got = ev if ev is defined and ev is mapping else none -%}
+            {%- set out = namespace(recs=[], failed=[]) -%}
+            {%- for c in cals -%}
+              {%- set r = got.get(c) if got is not none else none -%}
+              {%- set evl = r.get('events') if r is mapping else none -%}
+              {%- if evl is none or evl is mapping or evl is string or evl is not iterable -%}
+                {%- set out.failed = out.failed + [labels.get(c, c)] -%}
+              {%- else -%}
+                {%- for e in evl -%}
+                  {%- if e is not mapping -%}
+                    {%- set out.failed = out.failed + [labels.get(c, c)] -%}
+                  {%- else -%}
+                    {%- set s = e.start | default('', true) | string -%}
+                    {%- set raw = e.summary | default('', true) | string -%}
+                    {%- set clean = raw | regex_replace('[\\x00-\\x1f|=;"]', ' ') | regex_replace('\\s+', ' ') | trim -%}
+                    {%- set busy = c == 'calendar.work_2' or clean | lower in ['', 'busy'] -%}
+                    {%- set title = 'busy' if busy else '"' ~ (clean[:60] | trim) ~ '"' -%}
+                    {%- set ok = namespace(v=false, key=0, t='') -%}
+                    {%- if 'T' in s -%}
+                      {%- set sdt = as_datetime(s, none) -%}
+                      {%- set es = e.end | default('', true) | string -%}
+                      {%- set edt = as_datetime(es, none) if 'T' in es else none -%}
+                      {%- if sdt is not none and edt is not none and sdt.tzinfo is not none and edt.tzinfo is not none
+                             and 2000 <= sdt.year <= 2099 and 2000 <= edt.year <= 2099
+                             and as_timestamp(edt, 0) > as_timestamp(sdt, 0) -%}
+                        {%- set ok.v = true -%}
+                        {%- set ok.key = as_timestamp(sdt, 0) -%}
+                        {%- set ok.t = (sdt | as_local).strftime('%H:%M') ~ '-' ~ (edt | as_local).strftime('%H:%M') -%}
+                      {%- endif -%}
+                    {%- else -%}
+                      {%- set sd = strptime(s, '%Y-%m-%d', none) -%}
+                      {%- set ed = strptime(e.end | default('', true) | string, '%Y-%m-%d', none) -%}
+                      {%- if sd is not none and ed is not none and ed > sd -%}
+                        {%- set ok.v = true -%}
+                        {%- set ok.key = as_timestamp(sd.replace(tzinfo=now().tzinfo), 0) -%}
+                        {%- set ok.t = 'all day' -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                    {%- if ok.v -%}
+                      {%- set out.recs = out.recs + [[ok.key, labels.get(c, c) ~ ': ' ~ ok.t ~ ' ' ~ title]] -%}
+                    {%- else -%}
+                      {%- set out.failed = out.failed + [labels.get(c, c)] -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- set lines = out.recs | sort(attribute='0') | map(attribute='1') | list -%}
+            day={{ day_str }}
+            {%- if out.failed %}; error=could not read: {{ out.failed | unique | join(', ') }} (say you could not check those calendars; this is not 'nothing on'){% endif -%}
+            {%- if lines %}; events={{ lines | join(' | ') }}{% elif not out.failed %}; nothing_on=true{% endif -%}
+            {%- endif -%}
