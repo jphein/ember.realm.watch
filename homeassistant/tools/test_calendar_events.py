@@ -194,6 +194,9 @@ class Results(unittest.TestCase):
             {"summary": "x", "start": "2026-12-14T25:99:00-08:00", "end": "2026-12-14T13:00:00-08:00"},
             {"summary": "x", "start": "2026-12-14T12:00:00-08:00"},                 # no end
             {"summary": "x", "start": "2026-12-14T12:00:00-08:00", "end": "soon"},  # bad end
+            {"summary": "x", "start": "2026-12-14T12:00:00-08:00", "end": "2026-12-14T11:00:00-08:00"},  # end first
+            {"summary": "x", "start": "2026-12-14T12:00:00-08:00", "end": "2026-12-14T12:00:00-08:00"},  # zero length
+            {"summary": "x", "start": "2026-12-14T12:00:00-08:00", "end": "2026-12-15"},                 # date-only end
             {"summary": "x", "start": "not-a-date"},                                # bad all-day date
             {"summary": "x", "start": "2026-12-14"},                                # all-day, no end
             {"summary": "x", "start": "2026-12-14", "end": "garbage"},              # all-day, bad end

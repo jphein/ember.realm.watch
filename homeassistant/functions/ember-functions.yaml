@@ -810,8 +810,9 @@
                     {%- set ok = namespace(v=false, key=0, t='') -%}
                     {%- if 'T' in s -%}
                       {%- set sdt = as_datetime(s, none) -%}
-                      {%- set edt = as_datetime(e.end | default('', true) | string, none) -%}
-                      {%- if sdt is not none and edt is not none -%}
+                      {%- set es = e.end | default('', true) | string -%}
+                      {%- set edt = as_datetime(es, none) if 'T' in es else none -%}
+                      {%- if sdt is not none and edt is not none and as_timestamp(edt, 0) > as_timestamp(sdt, 0) -%}
                         {%- set ok.v = true -%}
                         {%- set ok.key = as_timestamp(sdt, 0) -%}
                         {%- set ok.t = (sdt | as_local).strftime('%H:%M') ~ '-' ~ (edt | as_local).strftime('%H:%M') -%}
