@@ -195,6 +195,11 @@ class Results(unittest.TestCase):
             {"summary": "x", "start": "2026-12-14T12:00:00-08:00"},                 # no end
             {"summary": "x", "start": "2026-12-14T12:00:00-08:00", "end": "soon"},  # bad end
             {"summary": "x", "start": "not-a-date"},                                # bad all-day date
+            {"summary": "x", "start": "2026-12-14"},                                # all-day, no end
+            {"summary": "x", "start": "2026-12-14", "end": "garbage"},              # all-day, bad end
+            {"summary": "x", "start": "2026-12-14", "end": "2026-12-14"},           # all-day, end == start
+            {"summary": "x", "start": "2026-12-14", "end": "2026-12-13"},           # all-day, end before start
+            {"summary": "x", "start": "2026-12-14", "end": "2026-12-15T00:00:00"},  # all-day, end not date-only
             {"summary": "x"},                                                       # no start
         ]
         for e in bad:

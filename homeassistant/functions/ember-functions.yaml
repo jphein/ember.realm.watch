@@ -818,7 +818,8 @@
                       {%- endif -%}
                     {%- else -%}
                       {%- set sd = strptime(s, '%Y-%m-%d', none) -%}
-                      {%- if sd is not none -%}
+                      {%- set ed = strptime(e.end | default('', true) | string, '%Y-%m-%d', none) -%}
+                      {%- if sd is not none and ed is not none and ed > sd -%}
                         {%- set ok.v = true -%}
                         {%- set ok.key = as_timestamp(sd.replace(tzinfo=now().tzinfo), 0) -%}
                         {%- set ok.t = 'all day' -%}
