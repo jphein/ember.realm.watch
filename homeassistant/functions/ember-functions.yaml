@@ -812,7 +812,9 @@
                       {%- set sdt = as_datetime(s, none) -%}
                       {%- set es = e.end | default('', true) | string -%}
                       {%- set edt = as_datetime(es, none) if 'T' in es else none -%}
-                      {%- if sdt is not none and edt is not none and as_timestamp(edt, 0) > as_timestamp(sdt, 0) -%}
+                      {%- if sdt is not none and edt is not none and sdt.tzinfo is not none and edt.tzinfo is not none
+                             and 2000 <= sdt.year <= 2099 and 2000 <= edt.year <= 2099
+                             and as_timestamp(edt, 0) > as_timestamp(sdt, 0) -%}
                         {%- set ok.v = true -%}
                         {%- set ok.key = as_timestamp(sdt, 0) -%}
                         {%- set ok.t = (sdt | as_local).strftime('%H:%M') ~ '-' ~ (edt | as_local).strftime('%H:%M') -%}

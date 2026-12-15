@@ -197,6 +197,11 @@ class Results(unittest.TestCase):
             {"summary": "x", "start": "2026-12-14T12:00:00-08:00", "end": "2026-12-14T11:00:00-08:00"},  # end first
             {"summary": "x", "start": "2026-12-14T12:00:00-08:00", "end": "2026-12-14T12:00:00-08:00"},  # zero length
             {"summary": "x", "start": "2026-12-14T12:00:00-08:00", "end": "2026-12-15"},                 # date-only end
+            {"summary": "x", "start": "0001-01-01T00:00:00+00:00", "end": "0001-01-01T01:00:00+00:00"},  # out of range
+            {"summary": "x", "start": "2026-12-14T12:00:00", "end": "2026-12-14T13:00:00-08:00"},        # naive start
+            {"summary": "x", "start": "2026-12-14T12:00:00-08:00", "end": "2026-12-14T13:00:00"},        # naive end
+            # wall-clock 12:00 -> 13:00 but really 20:00Z -> 13:00Z: the end is BEFORE the start
+            {"summary": "x", "start": "2026-12-14T12:00:00-08:00", "end": "2026-12-14T13:00:00+00:00"},
             {"summary": "x", "start": "not-a-date"},                                # bad all-day date
             {"summary": "x", "start": "2026-12-14"},                                # all-day, no end
             {"summary": "x", "start": "2026-12-14", "end": "garbage"},              # all-day, bad end
@@ -210,6 +215,13 @@ class Results(unittest.TestCase):
             self.assertIn("error=could not read: Glenn", out, e)
             self.assertNotIn("all day", out, e)
             self.assertNotIn("nothing_on", out, e)
+
+    def test_different_offsets_ordered_by_real_instant(self):
+        # Offsets differ, so wall-clock order is not real order: 19:00Z is 11:00 local, 12:30-08:00 is 20:30Z.
+        # Naive times never reach the ordering (they are could-not-read), so the stubs' naive conventions don't matter.
+        e = {"summary": "Call", "start": "2026-12-14T19:00:00+00:00", "end": "2026-12-14T12:30:00-08:00"}
+        _, out = render("glenn", ev=evs(glenn=[e]))
+        self.assertEqual(out, 'day=2026-12-14; events=Glenn: 11:00-12:30 "Call"')
 
     def test_one_bad_event_keeps_the_good_ones_and_names_the_calendar_once(self):
         ev = evs(glenn=[{"summary": "Lunch", "start": "2026-12-14T12:00:00-08:00", "end": "2026-12-14T13:00:00-08:00"},
