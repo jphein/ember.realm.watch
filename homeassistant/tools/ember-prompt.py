@@ -177,6 +177,7 @@ def deploy(new_prompt: str, dry: bool = False) -> None:
             + hint
         )
     if "functions" not in payload or not payload["functions"]:
+        abort_flow(live["flow_id"])
         sys.exit("refusing to deploy: no `functions` in the live payload — would kill tool calling")
     try:
         repo_funcs = FUNCTIONS_FILE.read_text()

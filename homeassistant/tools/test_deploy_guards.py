@@ -146,6 +146,12 @@ class PromptNamesOnlyLiveTools(unittest.TestCase):
         self.assertIn("cannot check the tools", msg)
         self.assertEqual((aborted, submitted), (["f1"], []))
 
+    def test_missing_or_empty_live_functions_refuse_and_abort(self):
+        for live in (None, "", []):
+            msg, aborted, submitted = self._deploy_with(REPO_FUNCS, live_funcs=live)
+            self.assertIn("no `functions` in the live payload", msg)
+            self.assertEqual((aborted, submitted), (["f1"], []), live)
+
     def test_malformed_repo_file_refuses_and_aborts(self):
         msg, aborted, submitted = self._deploy_with("not: [valid")
         self.assertIn("cannot check the tools", msg)
