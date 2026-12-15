@@ -118,6 +118,30 @@ def live_subentry() -> dict:
     return {"flow_id": flow["flow_id"], "fields": fields, "data": data}
 
 
+FUNCTIONS_FILE = REPO / "homeassistant" / "functions" / "ember-functions.yaml"
+
+
+def tool_names(functions_yaml: str) -> set[str]:
+    import yaml
+    try:
+        tools = yaml.safe_load(functions_yaml) or []
+    except yaml.YAMLError:
+        return set()
+    return {t["spec"]["name"] for t in tools if isinstance(t, dict) and isinstance(t.get("spec"), dict)
+            and isinstance(t["spec"].get("name"), str)}
+
+
+def missing_tools(prompt: str, live_functions_yaml: str, repo_functions_yaml: str) -> list[str]:
+    """Tool names the prompt mentions (as whole words) that the LIVE subentry does not have. The candidates are every
+    name in the repo's functions file and the live one, so a prompt line routing to a new tool is caught when that
+    tool has not been deployed yet (12-14 16:07: calendar_events was named in the prompt ~3 min before it existed)."""
+    import re
+    live = tool_names(live_functions_yaml)
+    cands = live | tool_names(repo_functions_yaml)
+    named = {n for n in cands if re.search(r"(?<![A-Za-z0-9_])" + re.escape(n) + r"(?![A-Za-z0-9_])", prompt)}
+    return sorted(named - live)
+
+
 def deploy(new_prompt: str, dry: bool = False) -> None:
     live = live_subentry()
     payload = dict(live["data"])
@@ -142,6 +166,12 @@ def deploy(new_prompt: str, dry: bool = False) -> None:
         )
     if "functions" not in payload or not payload["functions"]:
         sys.exit("refusing to deploy: no `functions` in the live payload — would kill tool calling")
+    repo_funcs = FUNCTIONS_FILE.read_text() if FUNCTIONS_FILE.exists() else ""
+    absent = missing_tools(new_prompt, payload["functions"], repo_funcs)
+    if absent:
+        abort_flow(live["flow_id"])
+        sys.exit(f"refusing to deploy: the prompt names tool(s) not live yet: {absent}. "
+                 "Deploy functions first: homeassistant/tools/ember-toolkit.py --deploy")
 
     payload["prompt"] = new_prompt
     if dry:
