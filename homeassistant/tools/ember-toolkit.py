@@ -267,9 +267,11 @@ def reload_skills() -> int:
 
 
 def ssh_preflight(run=None) -> None:
-    """Prove the ssh target answers BEFORE anything is written (12-14 16:07: ha.lan was not in familiar's
+    """Check the ssh target answers BEFORE anything is written (12-14 16:07: ha.lan was not in familiar's
     known_hosts, the skills push died mid-deploy, and a prompt deploy run right after it went live without the
-    function it named). BatchMode: a host-key or password prompt is a failure, never a hang."""
+    function it named). BatchMode: a host-key or password prompt is a failure, never a hang. This is a CHECK, not
+    an atomicity guarantee: ssh can still fail later; push_skills runs with check=True, so such a failure stops the
+    deploy before the functions are submitted (test_later_ssh_failure_stops_before_submit)."""
     try:
         r = (run or subprocess.run)(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", SSH_HOST, "true"],
                 capture_output=True, text=True, timeout=30)
