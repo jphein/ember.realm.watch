@@ -144,7 +144,7 @@ def missing_tools(prompt: str, live_functions_yaml: str, repo_functions_yaml: st
     """Tool names the prompt mentions that the LIVE subentry does not have (12-14 16:07: calendar_events was named in
     the prompt ~3 min before it existed). SCOPE, stated not implied: the candidates are the names in the repo's
     functions file and in the live one; a name in neither inventory cannot be recognised as a tool. Matching is on
-    whole words with Unicode-aware boundaries (\w), so 'my_calendar_events_x' is not a mention. A tool whose name is
+    whole words with Unicode-aware boundaries (\\w), so 'my_calendar_events_x' is not a mention. A tool whose name is
     also an ordinary word (say 'search') is matched in prose too: that refuses conservatively, which is the safe
     direction for this guard. Raises ValueError on malformed input (see tool_names)."""
     import re
