@@ -118,6 +118,42 @@ def live_subentry() -> dict:
     return {"flow_id": flow["flow_id"], "fields": fields, "data": data}
 
 
+FUNCTIONS_FILE = REPO / "homeassistant" / "functions" / "ember-functions.yaml"
+
+
+def tool_names(functions_yaml: str, what: str) -> set[str]:
+    """Names in a functions document. FAILS CLOSED: unparsable YAML, a non-list, or an entry without spec.name raises
+    ValueError (the caller refuses the deploy). An empty inventory must never read as 'no tools to check'."""
+    import yaml
+    try:
+        tools = yaml.safe_load(functions_yaml)
+    except yaml.YAMLError as e:
+        raise ValueError(f"{what} functions are not valid YAML ({type(e).__name__})") from None
+    if not isinstance(tools, list) or not tools:
+        raise ValueError(f"{what} functions are not a non-empty YAML list")
+    names = set()
+    for i, t in enumerate(tools):
+        spec = t.get("spec") if isinstance(t, dict) else None
+        if not isinstance(spec, dict) or not isinstance(spec.get("name"), str) or not spec["name"]:
+            raise ValueError(f"{what} functions: entry #{i} has no spec.name")
+        names.add(spec["name"])
+    return names
+
+
+def missing_tools(prompt: str, live_functions_yaml: str, repo_functions_yaml: str) -> list[str]:
+    """Tool names the prompt mentions that the LIVE subentry does not have (12-14 16:07: calendar_events was named in
+    the prompt ~3 min before it existed). SCOPE, stated not implied: the candidates are the names in the repo's
+    functions file and in the live one; a name in neither inventory cannot be recognised as a tool. Matching is on
+    whole words with Unicode-aware boundaries (\w), so 'my_calendar_events_x' is not a mention. A tool whose name is
+    also an ordinary word (say 'search') is matched in prose too: that refuses conservatively, which is the safe
+    direction for this guard. Raises ValueError on malformed input (see tool_names)."""
+    import re
+    live = tool_names(live_functions_yaml, "live")
+    cands = live | tool_names(repo_functions_yaml, "repo")
+    named = {n for n in cands if re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", prompt)}
+    return sorted(named - live)
+
+
 def deploy(new_prompt: str, dry: bool = False) -> None:
     live = live_subentry()
     payload = dict(live["data"])
@@ -141,7 +177,18 @@ def deploy(new_prompt: str, dry: bool = False) -> None:
             + hint
         )
     if "functions" not in payload or not payload["functions"]:
+        abort_flow(live["flow_id"])
         sys.exit("refusing to deploy: no `functions` in the live payload — would kill tool calling")
+    try:
+        repo_funcs = FUNCTIONS_FILE.read_text()
+        absent = missing_tools(new_prompt, payload["functions"], repo_funcs)
+    except (OSError, ValueError) as e:
+        abort_flow(live["flow_id"])
+        sys.exit(f"refusing to deploy: cannot check the tools the prompt names ({e}). Nothing was changed.")
+    if absent:
+        abort_flow(live["flow_id"])
+        sys.exit(f"refusing to deploy: the prompt names tool(s) not live yet: {absent}. "
+                 "Deploy functions first: homeassistant/tools/ember-toolkit.py --deploy")
 
     payload["prompt"] = new_prompt
     if dry:

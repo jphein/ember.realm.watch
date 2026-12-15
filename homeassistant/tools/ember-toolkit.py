@@ -266,7 +266,25 @@ def reload_skills() -> int:
     return loaded if isinstance(loaded, int) else -1
 
 
+def ssh_preflight(run=None) -> None:
+    """Check the ssh target answers BEFORE anything is written (12-14 16:07: ha.lan was not in familiar's
+    known_hosts, the skills push died mid-deploy, and a prompt deploy run right after it went live without the
+    function it named). BatchMode: a host-key or password prompt is a failure, never a hang. This is a CHECK, not
+    an atomicity guarantee: ssh can still fail later; push_skills runs with check=True, so such a failure stops the
+    deploy before the functions are submitted (test_later_ssh_failure_stops_before_submit)."""
+    try:
+        r = (run or subprocess.run)(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", SSH_HOST, "true"],
+                capture_output=True, text=True, timeout=30)
+        rc = r.returncode
+    except Exception as e:  # noqa: BLE001 -- any failure to reach the host is the same refusal
+        rc = f"{type(e).__name__}"
+    if rc != 0:
+        sys.exit(f"refusing to deploy: ssh {SSH_HOST} failed ({rc}); nothing was changed. "
+                 "Fix ssh first (host key in known_hosts? key auth?).")
+
+
 def deploy(dry: bool = False) -> None:
+    ssh_preflight()
     functions = repo_functions()
     skills = repo_skills()
     want_skills = [d.name for d in skills]
