@@ -60,6 +60,12 @@ class PromptSensorLines(unittest.TestCase):
             self.assertRegex(p, r"[Nn]ever (?:say|give|state) a (?:number|reading|value) you (?:have not|did not|haven't) read",
                              needle)
 
+    def test_the_shed_line_says_what_to_do_without_a_read(self):
+        """v24 (ember#132, 7819818442): 2 of 30 shed answers still skipped the read and stated a pack temperature.
+        Sen 12:2x: the line says what to say when get_attributes was not called this turn."""
+        p = self.para("sensor.shed_pack_temp_max")
+        self.assertRegex(p, r"[Ii]f you did not call get_attributes this turn, say you need to read it")
+
     def test_the_new_lines_are_static_text(self):
         for needle in ("sensor.aqi ", "sensor.shed_pack_temp_max"):
             p = self.para(needle)
