@@ -49,6 +49,17 @@ class PromptSensorLines(unittest.TestCase):
         self.assertRegex(p, r"no shed room temperature")
         self.assertRegex(p, r"battery[- ]pack")
 
+    def test_both_lines_say_read_first_and_never_an_unread_number(self):
+        """v23 (ember#132, 7818320618): with the shed line saying 'then give the pack reading', the model skipped the
+        read in 23 of 30 shed answers (base 1 of 30) and stated pack temperatures it never read; indoor air did the
+        same ('The indoor AQI is 4', no call). Each line must make the read come first and forbid an unread number."""
+        for needle in ("sensor.aqi ", "sensor.shed_pack_temp_max"):
+            p = self.para(needle)
+            self.assertRegex(p, r"get_attributes", needle)
+            self.assertRegex(p, r"\b(?:[Ff]irst|before)\b", needle)
+            self.assertRegex(p, r"[Nn]ever (?:say|give|state) a (?:number|reading|value) you (?:have not|did not|haven't) read",
+                             needle)
+
     def test_the_new_lines_are_static_text(self):
         for needle in ("sensor.aqi ", "sensor.shed_pack_temp_max"):
             p = self.para(needle)
