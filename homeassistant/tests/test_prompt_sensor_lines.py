@@ -1,0 +1,64 @@
+"""The prompt says which air-quality sensor is indoor and which is outdoor, and that the shed has no room temperature
+sensor (ha lane, Flow 02d94059, 2026-12-17).
+
+    python3 -B homeassistant/tests/test_prompt_sensor_lines.py
+
+12-16 20:4x live dry turns after ember#131: asked "Tell me the indoor air quality", Ember said it could not check
+indoor air and invented "outdoor AQI 3" (AirNow read 76); another turn called the AirNow index the kitchen's. The
+device table gives no location for either: sensor.aqi (the kitchen PM2.5 as a US AQI, template) and the AirNow
+sensors all have area None. In the v21/v22 shed-temp row the model called a battery-pack reading the shed's
+temperature (6/50); no shed room sensor is exposed (sensor.shed_thermostat is dead and unexposed).
+
+The lines must stay byte-stable (no Jinja, no live state): the prompt's prefix cache depends on it (prompts/README)."""
+import os
+import re
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROMPT = os.path.join(HERE, "..", "prompts", "ember-system.md.j2")
+
+
+def section(text: str, start: str) -> str:
+    i = text.index(start)
+    j = text.find("\n## ", i + 1)
+    return text[i:j if j > 0 else None]
+
+
+class PromptSensorLines(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.text = open(PROMPT, encoding="utf-8").read()
+        cls.truth = section(cls.text, "## Truthfulness")
+
+    def para(self, needle: str) -> str:
+        """The paragraph of the Truthfulness section that names `needle`."""
+        for p in self.truth.split("\n\n"):
+            if needle in p:
+                return " ".join(p.split())
+        self.fail(f"no Truthfulness paragraph names {needle}")
+
+    def test_kitchen_aqi_is_indoor_and_airnow_is_outdoor(self):
+        p = self.para("sensor.aqi ")
+        self.assertRegex(p, r"sensor\.aqi [^.]*indoor[^.]*kitchen|sensor\.aqi [^.]*kitchen[^.]*indoor")
+        self.assertRegex(p, r"AirNow sensors.{0,90}? are outdoor")   # entity ids carry dots: no [^.] here
+        self.assertIn("sensor.airnow_air_quality_index", p)
+        self.assertRegex(p, r"[Nn]ever (give|call|present) one as the other")
+
+    def test_shed_has_no_room_temperature_and_pack_readings_are_named_as_packs(self):
+        p = self.para("sensor.shed_pack_temp_max")
+        self.assertRegex(p, r"no shed room temperature")
+        self.assertRegex(p, r"battery[- ]pack")
+
+    def test_the_new_lines_are_static_text(self):
+        for needle in ("sensor.aqi ", "sensor.shed_pack_temp_max"):
+            p = self.para(needle)
+            self.assertIsNone(re.search(r"\{\{|\{%", p), "a Jinja expression here breaks the prefix cache")
+
+    def test_every_entity_id_the_lines_name_is_a_plain_id(self):
+        for needle in ("sensor.aqi ", "sensor.shed_pack_temp_max"):
+            for eid in re.findall(r"\b(?:sensor|binary_sensor)\.[a-z0-9_]+", self.para(needle)):
+                self.assertRegex(eid, r"^[a-z_]+\.[a-z0-9_]+$")
+
+
+if __name__ == "__main__":
+    unittest.main()
