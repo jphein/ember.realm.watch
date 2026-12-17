@@ -106,11 +106,11 @@
     type: template
     value_template: '```csv
 
-      entity,attributes
+      entity,state,attributes
 
       {%for entity in entity_id%}
 
-      {{entity}},{{states[entity].attributes}}
+      {{entity}},{{states(entity)}},{{states[entity].attributes}}
 
       {%endfor%}
 
