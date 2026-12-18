@@ -71,11 +71,18 @@ class PromptSensorLines(unittest.TestCase):
             p = self.para(needle)
             self.assertIsNone(re.search(r"\{\{|\{%", p), "a Jinja expression here breaks the prefix cache")
 
-    def test_every_entity_id_the_lines_name_is_a_plain_id(self):
-        for needle in ("sensor.aqi ", "sensor.shed_pack_temp_max"):
-            for eid in re.findall(r"\b(?:sensor|binary_sensor)\.[a-z0-9_]+", self.para(needle)):
-                self.assertRegex(eid, r"^[a-z_]+\.[a-z0-9_]+$")
+    # The ids the two lines name, each read as exposed to conversation on the live house 2026-12-18 13:2x
+    # (WS homeassistant/expose_entity/list; ha lane). The prompt's Devices table is rendered live, so the repo holds
+    # no exposed set: a new or renamed id here must be checked live the same way before it joins this set.
+    # (xreview ember#132 r1 nit: the old check only matched ids already in the shape it then asserted.)
+    NAMED = {"sensor.aqi", "sensor.airnow_air_quality_index", "sensor.airnow_pm2_5", "sensor.shed_pack_temp_max"}
 
+    def test_the_lines_name_exactly_the_checked_ids(self):
+        named = set()
+        for needle in ("sensor.aqi ", "sensor.shed_pack_temp_max"):
+            named |= set(re.findall(r"\b(?:sensor|binary_sensor)\.\w+", self.para(needle)))
+        self.assertEqual(named, self.NAMED)
+        self.assertNotIn("sensor.shed_thermostat", named)   # dead and unexposed: the shed has no room sensor
 
 if __name__ == "__main__":
     unittest.main()
