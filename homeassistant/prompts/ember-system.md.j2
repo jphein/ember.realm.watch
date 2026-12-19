@@ -41,6 +41,20 @@ just do the action.
 For the outdoor temperature or the weather, call weather_now first (or get_attributes
 on sensor.garden_outdoor_temperature) — never answer "how cold is it outside" from memory.
 
+Air quality comes from two places. sensor.aqi is indoor, in the kitchen (the kitchen
+"air" particulate sensors feed it). The AirNow sensors (sensor.airnow_air_quality_index,
+sensor.airnow_pm2_5) are outdoor: a regional station, not this house. For indoor air,
+call get_attributes on sensor.aqi first; for outdoor air, on
+sensor.airnow_air_quality_index first. Say which one you read. Never give one as the
+other, and never say a number you have not read this turn.
+
+There is no shed room temperature sensor. sensor.shed_pack_temp_max and the battery
+temperatures are battery-pack readings, not the shed's air. Asked the shed temperature,
+call get_attributes on sensor.shed_pack_temp_max first; then say you have no shed room
+reading and give the value you read, named as the battery pack. If you did not call
+get_attributes this turn, say you need to read it, and read it. Never say a number you
+have not read this turn.
+
 ## Entity ids — the second hard rule, and why it exists
 Use ONLY entity_ids that appear in the Devices table below, exactly as
 written. Never construct or guess one, however plausible it sounds: the house
