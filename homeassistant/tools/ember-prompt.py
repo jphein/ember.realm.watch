@@ -44,6 +44,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -100,13 +101,28 @@ def abort_flow(flow_id: str) -> None:
         pass
 
 
-def live_subentry() -> dict:
-    """Current subentry data, read through the reconfigure flow's own suggested values."""
-    flow = api(
-        "POST",
-        "/api/config/config_entries/subentries/flow",
-        {"handler": [ENTRY_ID, "conversation"], "subentry_id": SUBENTRY_ID},
-    )
+# A save reloads the config entry; a reconfigure flow opened while it re-sets-up aborts with 'entry_not_loaded'
+# (TOOLING-FRICTION b1abb7b, 12-19 09:27: the save had worked and the read-back exited 1). The read-back waits that
+# out, at most READBACK_TRIES x READBACK_WAIT_S; no other abort is retried.
+READBACK_TRIES, READBACK_WAIT_S = 12, 5
+time_sleep = time.sleep   # the tests replace this
+
+
+def live_subentry(wait_reload: bool = False) -> dict:
+    """Current subentry data, read through the reconfigure flow's own suggested values. wait_reload: the entry was
+    just saved, so an 'entry_not_loaded' abort means its reload is still running: wait and open the flow again."""
+    for attempt in range(READBACK_TRIES if wait_reload else 1):
+        flow = api(
+            "POST",
+            "/api/config/config_entries/subentries/flow",
+            {"handler": [ENTRY_ID, "conversation"], "subentry_id": SUBENTRY_ID},
+        )
+        if not (wait_reload and flow.get("type") == "abort" and flow.get("reason") == "entry_not_loaded"):
+            break
+        if attempt == READBACK_TRIES - 1:
+            sys.exit(f"SAVED but not verified: the entry was still reloading after "
+                     f"{(READBACK_TRIES - 1) * READBACK_WAIT_S} s. Run --diff to compare repo and live.")
+        time_sleep(READBACK_WAIT_S)
     if flow.get("type") != "form":
         sys.exit(f"expected a form, got {flow.get('type')}: {flow.get('reason')}")
     fields = [f["name"] for f in flow.get("data_schema") or []]
@@ -203,10 +219,12 @@ def deploy(new_prompt: str, dry: bool = False) -> None:
         sys.exit(f"reconfigure failed: {json.dumps(res)[:400]}")
     print("deployed — live immediately, no restart needed")
 
-    check = live_subentry()
+    check = live_subentry(wait_reload=True)
     back = check["data"].get("prompt")
     abort_flow(check["flow_id"])
-    if back != new_prompt:
+    # HA stores the prompt without its trailing whitespace (12-19: a file ending in a newline read back without it), so
+    # only trailing whitespace is ignored; any other difference is a failed verify.
+    if back is None or back.rstrip() != new_prompt.rstrip():
         sys.exit("VERIFY FAILED: prompt read back does not match what was sent")
     print("verified: live prompt matches the repo file")
 
@@ -236,8 +254,8 @@ def main() -> None:
         abort_flow(live["flow_id"])
         d = list(
             difflib.unified_diff(
-                live_prompt.split("\n"),
-                repo_prompt.split("\n"),
+                live_prompt.rstrip().split("\n"),   # trailing whitespace: HA strips it on save
+                repo_prompt.rstrip().split("\n"),
                 fromfile="live (HA .storage)",
                 tofile=f"repo ({PROMPT_FILE.relative_to(REPO)})",
                 lineterm="",
