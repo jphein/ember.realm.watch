@@ -152,9 +152,11 @@ token() {
 TOKEN="$(token)"
 
 api() {  # api <method> <path> [json]
-  # The token goes to curl as a config line on stdin, never in argv: a process's argv is world-readable
-  # (/proc/<pid>/cmdline). printf is a builtin, so the token is never an exec argument. Flow 7c094198;
-  # test_token_not_in_argv.sh.
+  # The token goes to curl as a config line on stdin, never in curl's argv (a process's argv is world-readable
+  # through /proc/<pid>/cmdline and ps); printf is a bash builtin, so no exec gets it as an argument either. That
+  # config line is safe only for a JWT (base64url and dots: no quote, backslash or newline), so anything else is
+  # refused. Flow 7c094198; test_token_not_in_argv.sh.
+  case "$TOKEN" in ''|*[!A-Za-z0-9._-]*) echo "HA token is not JWT-shaped (base64url and dots); refusing" >&2; return 2 ;; esac
   printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
     curl -fsS -K - -X "$1" "$HA_API$2" \
       -H "Content-Type: application/json" \
