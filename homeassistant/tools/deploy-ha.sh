@@ -152,9 +152,13 @@ token() {
 TOKEN="$(token)"
 
 api() {  # api <method> <path> [json]
-  curl -fsS -X "$1" "$HA_API$2" \
-    -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-    ${3+-d "$3"}
+  # The token goes to curl as a config line on stdin, never in argv: a process's argv is world-readable
+  # (/proc/<pid>/cmdline). printf is a builtin, so the token is never an exec argument. Flow 7c094198;
+  # test_token_not_in_argv.sh.
+  printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+    curl -fsS -K - -X "$1" "$HA_API$2" \
+      -H "Content-Type: application/json" \
+      ${3+-d "$3"}
 }
 
 check_config() {
